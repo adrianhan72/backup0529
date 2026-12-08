@@ -96,6 +96,50 @@ function _syncPIPeriodSectionVisibility(formVisible){
 }
 
 /**
+ * 지급대상자 목록 계산에 필요한 데이터를 서버에서 최신 상태로 가져와 캐시에 병합한다.
+ * - 같은 세션에서 새로 등록한 대표자·등기임원·특수관계인·근로계약이 즉시 반영되도록 함
+ * - 캐시 로드 시의 limit(200/100) 절단과 무관하게 해당 고객사 데이터를 페이지 단위로 모두 가져옴
+ */
+async function _refreshPITargetSources(coId, yr, mo){
+  async function _fetchAll(path){
+    let page = 1, rows = [];
+    for(;;){
+      const sep = path.includes('?') ? '&' : '?';
+      const res = await api(`${path}${sep}limit=1000&page=${page}`);
+      const part = res?.data || [];
+      rows = rows.concat(part);
+      if(part.length < 1000 || rows.length >= (res?.total ?? rows.length)) break;
+      page++;
+    }
+    return rows;
+  }
+  const [companies, employees, contracts, executives, related, payrolls] = await Promise.all([
+    _fetchAll('../tables/companies'),
+    _fetchAll(`../tables/employees?company_id=${encodeURIComponent(coId)}`),
+    _fetchAll(`../tables/contracts?company_id=${encodeURIComponent(coId)}`),
+    _fetchAll(`../tables/registered_executives?company_id=${encodeURIComponent(coId)}`),
+    _fetchAll(`../tables/related_party_workers?company_id=${encodeURIComponent(coId)}`),
+    _fetchAll(`../tables/payrolls?company_id=${encodeURIComponent(coId)}&pay_year=${yr}&pay_month=${mo}`),
+  ]);
+  // 배열 객체 정체성은 유지한 채 병합 (다른 화면이 들고 있는 참조 보존)
+  const _merge = (target, rows) => {
+    const idx = new Map(target.map((r, i) => [r.id, i]));
+    rows.forEach(r => {
+      const i = idx.get(r.id);
+      if(i === undefined){ idx.set(r.id, target.length); target.push(r); }
+      else target[i] = r;
+    });
+  };
+  _merge(allCompanies, companies);
+  _merge(allEmployees, employees);
+  _merge(allContracts, contracts);
+  _merge(allExecutives, executives);
+  _merge(allRelatedParties, related);
+  _merge(allPayrolls, payrolls);
+  if(typeof _normalizeLoadedData === 'function') _normalizeLoadedData();
+}
+
+/**
  * '지급대상자 목록보기' 버튼 클릭 핸들러
  * - 선택된 년/월에 유효한 근로계약이 있는 해당 고객사 근로자 목록을 테이블로 표시
  */
@@ -107,15 +151,11 @@ async function loadPITargetList(){
   const mo = parseInt(document.getElementById('pi-month')?.value);
   if(!yr || !mo){ toast('년도와 월을 선택하세요.', 'warning'); return; }
 
-  // 등기임원 / 특수관계인 데이터 보장 로드 후 재렌더링
-  const _needReload = (!allExecutives || allExecutives.length === 0) || (!allRelatedParties || allRelatedParties.length === 0);
-  if(_needReload){
-    Promise.all([
-      allExecutives && allExecutives.length > 0 ? Promise.resolve() : loadExecutives().catch(()=>{}),
-      allRelatedParties && allRelatedParties.length > 0 ? Promise.resolve() : loadRelatedParties().catch(()=>{})
-    ]).then(() => loadPITargetList());
-    return;
-  }
+  // 목록 계산 전 서버 최신 데이터로 캐시 갱신
+  // 등기임원·특수관계인 캐시는 로그인 후 갱신되지 않아, 같은 세션에서 등록한 인원이
+  // 지급대상자 목록에서 누락되던 문제 방지. (기존에는 캐시가 비어 있을 때만 재조회해서 누락됨)
+  try { await _refreshPITargetSources(coId, yr, mo); }
+  catch(e){ console.warn('[PI] 지급대상자 데이터 갱신 실패', e); }
 
   // 산정기준 등록 여부 확인
   const stdCheck = _checkPIStandardsReady(yr, mo, coId);

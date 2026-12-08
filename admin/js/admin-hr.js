@@ -1011,6 +1011,7 @@ async function _hrSyncPersonnel(empId, type) {
       } else {
         await api('../tables/registered_executives', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, id: 'exec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), created_at: Date.now() }) });
       }
+      await loadExecutives(); // 급여 입력 지급대상자 캐시 동기화
     } else if (type === PERSONNEL_TYPE.RELATED) {
       const rows = await api(`../tables/related_party_workers?company_id=${e.company_id}`).then(r => r?.data || []).catch(() => []);
       const existing = rows.find(r => empNo && String(r.employee_number || '').trim() === empNo)
@@ -1026,6 +1027,7 @@ async function _hrSyncPersonnel(empId, type) {
       } else {
         await api('../tables/related_party_workers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, id: 'rel_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), created_at: Date.now() }) });
       }
+      await loadRelatedParties(); // 급여 입력 지급대상자 캐시 동기화
     } else if (type === PERSONNEL_TYPE.REPRESENTATIVE) {
       const co = (allCompanies || []).find(c => c.id === e.company_id);
       if (co) {
